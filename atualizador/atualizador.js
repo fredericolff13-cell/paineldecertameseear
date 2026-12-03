@@ -11,6 +11,8 @@
   if (window.__CERT_RODANDO) { alert('O atualizador do painel de certames já está rodando nesta aba.'); return; }
   window.__CERT_RODANDO = true;
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  let T0 = Date.now();
+  const seg0 = () => { const s = Math.round((Date.now() - T0) / 1000); return Math.floor(s / 60) + ' min ' + (s % 60) + ' s'; };
   const TESTE = !!window.__CERT_TESTE; // modo de teste: não publica, só mostra o resultado no console
 
   // ---------- quadro de acompanhamento ----------
@@ -72,25 +74,6 @@
     fase('Preparando…', 1);
     const atalhos = () => [...document.querySelectorAll('[role=link],a')].filter((e) => /^(Julgar|Habilitar|Decidir recurso|Adjudicar|Homologar)$/.test(e.textContent.trim()));
     await esperar(() => atalhos().length > 0, 20000);
-    fase('Pronto para começar', 1);
-    log('Leva de 5 a 20 minutos, conforme os pedidos na fila. Uma janela do Compras vai abrir: não feche nem ela nem esta aba.');
-    await new Promise((resolve) => {
-      $('ct-acao').innerHTML = '<button id="ct-comecar" style="padding:8px 18px;background:#0b2f63;color:#fff;border:2px solid #c9a13b;border-radius:6px;font-weight:700;cursor:pointer">Começar a atualização</button>';
-      $('ct-comecar').onclick = () => {
-        const orig = window.open;
-        window.open = function () { pop = orig.apply(window, arguments); window.open = orig; return pop; };
-        setTimeout(() => { if (window.open !== orig) window.open = orig; }, 8000);
-        const a = atalhos()[0];
-        if (a) a.click(); else { window.open = orig; pop = orig.call(window, 'about:blank', 'certames_apoio', 'width=1100,height=700'); }
-        $('ct-acao').innerHTML = '';
-        resolve();
-      };
-    });
-    await esperar(() => pop, 9000);
-    if (!pop) throw new Error('a janela do Compras não abriu. Se o Chrome bloqueou um pop-up, escolha "Sempre permitir" para o Compras.gov.br e clique de novo no favorito.');
-    await esperar(() => pop.document && pop.document.readyState === 'complete' && /comprasnet-web/.test(pop.location.pathname), 30000);
-    try { window.focus(); } catch (e) { /* ok */ }
-
     // ---------- painel atual ----------
     fase('Lendo o painel publicado…', 3);
     const meta = await (await GH('/contents/' + CFG.arquivo + '?ref=' + CFG.branch)).json();
@@ -102,6 +85,37 @@
     D.atendidos = D.atendidos || {}; D.bibliotecas = D.bibliotecas || [];
     log('Painel publicado: ' + Object.keys(antigos).length + ' certames.');
 
+    let nFila = '?';
+    try { const r = await fetch(CFG.site + '/api/pedidos', {cache: 'no-store'}); if (r.ok) { const L = await r.json(); nFila = L.filter((p) => p && p.uid && !(D.atendidos || {})[p.uid]).length; } } catch (e) { /* ok */ }
+    fase('O que você quer atualizar?', 1);
+    log('• Atualizar certames: situação, objeto e certames novos (poucos minutos).');
+    log('• Organizar bibliotecas: atende a fila de pedidos e copia os documentos (alguns minutos por item).');
+    log('Uma janela do Compras vai abrir: não feche nem ela nem esta aba.');
+    let modo = '';
+    await new Promise((resolve) => {
+      const est = 'padding:8px 14px;background:#0b2f63;color:#fff;border:2px solid #c9a13b;border-radius:6px;font-weight:700;cursor:pointer;margin:0 8px 8px 0';
+      $('ct-acao').innerHTML = '<button id="ct-cert" style="' + est + '">Atualizar certames</button><button id="ct-bib" style="' + est + '">Organizar bibliotecas</button><div style="font-size:12px;color:#536077">Pedidos aguardando na fila do site: ' + nFila + '</div>';
+      const comecar = (m) => {
+        modo = m;
+        const orig = window.open;
+        window.open = function () { pop = orig.apply(window, arguments); window.open = orig; return pop; };
+        setTimeout(() => { if (window.open !== orig) window.open = orig; }, 8000);
+        const a = atalhos()[0];
+        if (a) a.click(); else { window.open = orig; pop = orig.call(window, 'about:blank', 'certames_apoio', 'width=1100,height=700'); }
+        $('ct-acao').innerHTML = '';
+        resolve();
+      };
+      $('ct-cert').onclick = () => comecar('certames');
+      $('ct-bib').onclick = () => comecar('bibliotecas');
+    });
+    T0 = Date.now();
+    await esperar(() => pop, 9000);
+    if (!pop) throw new Error('a janela do Compras não abriu. Se o Chrome bloqueou um pop-up, escolha "Sempre permitir" para o Compras.gov.br e clique de novo no favorito.');
+    await esperar(() => pop.document && pop.document.readyState === 'complete' && /comprasnet-web/.test(pop.location.pathname), 30000);
+    try { window.focus(); } catch (e) { /* ok */ }
+
+    let lista = (D.estado.certames || []).map((c) => ({...c}));
+    if (modo === 'certames') {
     // ---------- 1. lista de certames na Área de Trabalho ----------
     fase('Buscando os certames de ' + CFG.ano + ' na Área de Trabalho…', 6);
     hook(window);
@@ -126,7 +140,7 @@
       junta(); fase('Buscando os certames… página ' + (p + 2), 6 + Math.min(p, 20) * 0.5);
     }
     const TIPOS = [['Pregão Eletrônico', 'PE', '05'], ['Dispensa Eletrônica', 'DE', '06'], ['Dispensa de Licitação', 'DL', ''], ['Inexigibilidade', 'IN', ''], ['Credenciamento', 'CR', ''], ['Concorrência Eletrônica', 'CE', '03']];
-    const lista = [];
+    lista = [];
     Object.values(itens).forEach((x) => {
       const idt = String(x.identificacao || '');
       const m = idt.match(/^(.*?) (\d{6}) - (\d+)\/(\d{4})$/);
@@ -203,6 +217,10 @@
       precisaDiv.forEach((c) => { if (!c.obj || c.objFonte || (['IN', 'DL', 'CR', 'DE'].includes(c.sigla) && !c.exec)) c.div = 1; else delete c.div; });
     }
 
+    log('Certames lidos em ' + seg0() + '.');
+    }
+
+    if (modo === 'bibliotecas') {
     // ---------- 4. fila de pedidos de biblioteca ----------
     fase('Lendo a fila de pedidos…', 72);
     let fila = [];
@@ -240,55 +258,72 @@
       for (let i = 1; i <= Math.max(maxN, ...nums, 0); i++) nums.add(i);
       return [...nums].sort((a, b) => a - b).slice(0, 120);
     };
-    const lerItem = async (cert, n) => {
+    const seg = (t) => ((Date.now() - t) / 1000).toFixed(0) + 's';
+    const umCnpj = (x) => ((x.innerText || '').match(/\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}/g) || []).length === 1;
+    const cartao = (b) => {
+      let el = b; for (let k = 0; k < 8 && !/\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}/.test(el.innerText); k++) el = el.parentElement;
+      for (let k = 0; k < 6 && el.parentElement && umCnpj(el.parentElement); k++) el = el.parentElement;
+      return el;
+    };
+    const brl = (s) => { const m = String(s || '').match(/R\$\s*([\d.]+,\d+)/); return m ? +m[1].replace(/\./g, '').replace(',', '.') : null; };
+    // anexos já copiados em leituras anteriores (por CNPJ + nome) não são copiados de novo
+    const urlsAntigas = (prev) => { const m = {}; ((prev && prev.fornecedores) || []).forEach((f) => (f.anexos || []).forEach((a) => { if (a.url) m[String(f.cnpj).replace(/\D/g, '') + '|' + a.nome] = a.url; })); return m; };
+    const emLotes = async (tarefas, n) => { let i = 0; const corre = async () => { while (i < tarefas.length) { const t = tarefas[i++]; await t(); } }; await Promise.all(Array.from({length: Math.min(n, tarefas.length)}, corre)); };
+    const lerItem = async (cert, n, prev) => {
+      const t0 = Date.now();
       const ok = await abrir(BASE + '/comprasnet-web/seguro/governo/selecao-fornecedores/item/' + n + '?identificador=' + cert.id + '&etapa=JP',
         (d) => naoAutorizado(pop) || btnAria(d, 'Mostrar proposta do item').length > 0 || /Nenhuma proposta|não há propostas/i.test(texto(d)), 35000);
       if (!ok || naoAutorizado(pop)) throw new Error('item ' + n + ' não abriu');
       hook(pop);
       const d = pop.document;
+      const tCarga = seg(t0); const t1 = Date.now();
       const cab = linhas(d); const iN = cab.findIndex((s) => new RegExp('^' + n + '\\s+\\S').test(s));
       const descricao = iN >= 0 ? cab[iN].replace(new RegExp('^' + n + '\\s+'), '') : '';
       const vNum = (rot) => { const i = cab.indexOf(rot); return i >= 0 ? cab[i + 1] : ''; };
-      const brl = (s) => { const m = String(s || '').match(/R\$\s*([\d.]+,\d+)/); return m ? +m[1].replace(/\./g, '').replace(',', '.') : null; };
       for (const b of btnAria(d, 'Mostrar proposta do item')) { b.click(); await wait(120); }
       await esperar(() => btnAria(d, 'Mostrar proposta do item').length === 0, 6000, 200);
-      const abas = [...d.querySelectorAll('p-tab')].filter((e) => /^anexos$/i.test(e.innerText.trim()));
-      const antes = pop.__ctCap.filter((c) => /participacao\/\d+\/anexos/.test(c.u)).length;
-      for (const t of abas) { t.click(); await wait(120); }
-      await esperar(() => pop.__ctCap.filter((c) => /participacao\/\d+\/anexos/.test(c.u)).length >= antes + abas.length, 15000, 250);
-      await wait(400);
-      const anex = {};
-      pop.__ctCap.forEach((c) => { const m = c.u.match(/participacao\/(\d+)\/anexos/); if (m && c.st < 300) { try { anex[m[1]] = JSON.parse(c.b).map((a) => ({nome: a.nomeOriginal, data: String(a.dataHora || '').slice(0, 16).replace('T', ' ')})); } catch (e) { /* ok */ } } });
-      // copia cada anexo para o armazenamento do painel (o Compras só entrega o arquivo com login)
-      const botoes = [...d.querySelectorAll('button')].filter((b) => /^Fazer download do arquivo /.test(b.getAttribute('aria-label') || ''));
-      let enviados = 0;
-      for (const b of botoes) {
-        const n3 = pop.__ctCap.length; b.click();
-        await esperar(() => pop.__ctCap.slice(n3).some((c) => /\/v2\/.*participacao\/\d+\/anexos\//.test(c.u)), 15000, 200);
-        const resp = pop.__ctCap.slice(n3).find((c) => /\/v2\/.*participacao\/\d+\/anexos\//.test(c.u));
-        if (!resp || resp.st >= 300) continue;
-        try {
-          const j = JSON.parse(resp.b); const cn = (resp.u.match(/participacao\/(\d+)\/anexos/) || [])[1];
-          const lst = anex[cn] || []; const alvo = lst.find((a) => a.nome === j.nomeOriginal && !a.url);
-          if (alvo && j.url) { alvo.url = await enviarAnexo(cert, n, cn, j.nomeOriginal, j.url); if (alvo.url) enviados++; else delete alvo.url; }
-        } catch (e) { log('    anexo não copiado: ' + e.message); }
-      }
-      if (botoes.length) log('    ' + enviados + ' de ' + botoes.length + ' anexos copiados para o painel.');
+      await wait(500);
+      // lê a aba PROPOSTA (marca, modelo, situação) antes de trocar para ANEXOS, que a esconde
       const forn = btnAria(d, 'Ocultar proposta do item').map((b, i) => {
-        let el = b; for (let k = 0; k < 8 && !/\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}/.test(el.innerText); k++) el = el.parentElement;
-        const umCnpj = (x) => ((x.innerText || '').match(/\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}/g) || []).length === 1;
-        for (let k = 0; k < 6 && el.parentElement && umCnpj(el.parentElement); k++) el = el.parentElement;
-        const t = el.innerText.split('\n').map((s) => s.trim()).filter(Boolean);
-        const cnpj = t.find((s) => /\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}/.test(s)) || '';
+        const t = cartao(b).innerText.split('\n').map((x) => x.trim()).filter(Boolean);
+        const cnpj = t.find((x) => /\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}/.test(x)) || '';
         const iv = t.indexOf('Valor ofertado (unitário)');
         const sit = ['Aceita e habilitada', 'Aceita', 'Recusada', 'Desclassificada', 'Inabilitada', 'Habilitada'].find((x) => t.includes(x)) || '';
-        const pega = (rot) => { const j = t.indexOf(rot); return j >= 0 ? t[j + 1] : ''; };
-        const ad = anex[cnpj.replace(/\D/g, '')] || [];
-        return {pos: i + 1, cnpj, nome: iv >= 2 ? t[iv - 2] : '', uf: iv >= 1 ? t[iv - 1] : '', valor: brl(t.find((s) => /^R\$/.test(s))), situacao: sit, marca: pega('Marca/Fabricante'), modelo: pega('Modelo/Versão'), anexos: ad};
+        const pega = (rot) => { const j = t.findIndex((x) => x === rot || x.startsWith(rot)); return j >= 0 ? (t[j + 1] || '') : ''; };
+        return {pos: i + 1, cnpj, nome: iv >= 2 ? t[iv - 2] : '', uf: iv >= 1 ? t[iv - 1] : '', valor: brl(t.find((x) => /^R\$/.test(x))), situacao: sit, marca: pega('Marca/Fabricante'), modelo: pega('Modelo/Versão'), anexos: []};
       });
+      const tProp = seg(t1); const t2 = Date.now();
+      const abas = [...d.querySelectorAll('p-tab')].filter((e) => /^anexos$/i.test(e.innerText.trim()));
+      const antes = pop.__ctCap.filter((c) => /participacao\/\d+\/anexos$/.test(c.u.split('?')[0])).length;
+      for (const t of abas) { t.click(); await wait(120); }
+      await esperar(() => pop.__ctCap.filter((c) => /participacao\/\d+\/anexos$/.test(c.u.split('?')[0])).length >= antes + abas.length, 15000, 250);
+      await wait(300);
+      const anex = {};
+      pop.__ctCap.forEach((c) => { const m = c.u.split('?')[0].match(/participacao\/(\d+)\/anexos$/); if (m && c.st < 300) { try { anex[m[1]] = JSON.parse(c.b).map((a) => ({nome: a.nomeOriginal, data: String(a.dataHora || '').slice(0, 16).replace('T', ' ')})); } catch (e) { /* ok */ } } });
+      const velhas = urlsAntigas(prev);
+      Object.entries(anex).forEach(([cn, lst]) => lst.forEach((a) => { if (velhas[cn + '|' + a.nome]) a.url = velhas[cn + '|' + a.nome]; }));
+      forn.forEach((f) => { f.anexos = anex[f.cnpj.replace(/\D/g, '')] || []; });
+      const tLista = seg(t2); const t3 = Date.now();
+      // pede ao Compras os links dos anexos ainda não copiados (um clique por vez), e copia até 4 ao mesmo tempo
+      const falta = (b) => { const nome = (b.getAttribute('aria-label') || '').replace(/^Fazer download do arquivo /, ''); return Object.values(anex).some((l) => l.some((a) => a.nome === nome && !a.url)); };
+      const botoes = [...d.querySelectorAll('button')].filter((b) => /^Fazer download do arquivo /.test(b.getAttribute('aria-label') || '') && falta(b));
+      const fila = [];
+      for (const b of botoes) {
+        const n3 = pop.__ctCap.length; b.click();
+        await esperar(() => pop.__ctCap.slice(n3).some((c) => /\/v2\/.*participacao\/\d+\/anexos\//.test(c.u)), 15000, 150);
+        const resp = pop.__ctCap.slice(n3).find((c) => /\/v2\/.*participacao\/\d+\/anexos\//.test(c.u));
+        if (!resp || resp.st >= 300) continue;
+        try { const j = JSON.parse(resp.b); const cn = (resp.u.match(/participacao\/(\d+)\/anexos/) || [])[1]; const alvo = (anex[cn] || []).find((a) => a.nome === j.nomeOriginal && !a.url); if (alvo && j.url) fila.push({alvo, cn, j}); } catch (e) { /* ok */ }
+      }
+      const tLinks = seg(t3); const t4 = Date.now();
+      let enviados = 0;
+      await emLotes(fila.map(({alvo, cn, j}) => async () => { try { const u = await enviarAnexo(cert, n, cn, j.nomeOriginal, j.url); if (u) { alvo.url = u; enviados++; } } catch (e) { log('    anexo não copiado (' + j.nomeOriginal + '): ' + e.message); } }), 4);
+      const tCopia = seg(t4);
+      const total = Object.values(anex).reduce((s, l) => s + l.length, 0), comLink = Object.values(anex).reduce((s, l) => s + l.filter((a) => a.url).length, 0);
+      log('    ' + forn.length + ' fornecedores, ' + comLink + ' de ' + total + ' anexos com link (' + enviados + ' copiados agora) · tempo: abrir ' + tCarga + ', propostas ' + tProp + ', anexos ' + tLista + ', links ' + tLinks + ', cópia ' + tCopia + ', total ' + seg(t0));
       if (!forn.length && !descricao) throw new Error('item ' + n + ' sem propostas visíveis');
       const inf = INFO[cert.id + ':' + n] || {};
-      return {numero: n, descricao: inf.descricao || descricao, situacao: '', qtd: inf.quantidadeSolicitada || +(vNum('Qtde solicitada') || 0) || null, valorEstimadoUnit: inf.valorEstimadoUnitario != null ? inf.valorEstimadoUnitario : brl(vNum('Valor estimado (unitário)')), detalhe: '', fornecedores: forn};
+      return {numero: n, descricao: inf.descricao || descricao || (prev && prev.descricao) || '', situacao: '', qtd: inf.quantidadeSolicitada || +(vNum('Qtde solicitada') || 0) || (prev && prev.qtd) || null, valorEstimadoUnit: inf.valorEstimadoUnitario != null ? inf.valorEstimadoUnitario : (brl(vNum('Valor estimado (unitário)')) ?? (prev && prev.valorEstimadoUnit) ?? null), detalhe: '', fornecedores: forn};
     };
     for (let k = 0; k < pend.length; k++) {
       const p = pend[k];
@@ -303,7 +338,7 @@
       const feitos = [], falhas = [];
       for (const n of nums) {
         fase('Pedido ' + (k + 1) + ' de ' + pend.length + ': ' + rot + ', item ' + n, 74 + 18 * k / Math.max(1, pend.length));
-        try { const it = await lerItem(cert, n); lib.itens = lib.itens.filter((x) => x.numero !== n).concat(it).sort((a, b) => a.numero - b.numero); feitos.push(n); log('  ' + rot + ' item ' + n + ': ' + it.fornecedores.length + ' fornecedores, ' + it.fornecedores.reduce((s, f) => s + f.anexos.length, 0) + ' anexos.'); } catch (e) { falhas.push(n); log('  ' + rot + ' item ' + n + ': ' + e.message); }
+        log('  ' + rot + ' item ' + n + ':'); try { const it = await lerItem(cert, n, lib.itens.find((x) => x.numero === n)); lib.itens = lib.itens.filter((x) => x.numero !== n).concat(it).sort((a, b) => a.numero - b.numero); feitos.push(n); } catch (e) { falhas.push(n); log('  ' + rot + ' item ' + n + ': ' + e.message); }
       }
       lib.atualizadoEm = new Date().toISOString();
       D.atendidos[p.uid] = feitos.length ? {status: 'Pronto', resposta: 'Itens organizados: ' + feitos.join(', ') + (falhas.length ? '. Não abriram: ' + falhas.join(', ') : '') + '.'} : {status: 'Erro', resposta: 'Nenhum item abriu: ' + falhas.join(', ') + '.'};
@@ -317,14 +352,16 @@
       for (let k = 0; k < faltam.length; k++) {
         const [lib, n] = faltam[k]; const cert = lista.find((c) => c.id === lib.id); if (!cert) continue;
         fase('Copiando documentos: ' + cert.sigla + ' ' + cert.n + '/' + CFG.ano + ', item ' + n + ' (' + (k + 1) + ' de ' + faltam.length + ')', 92 + 3 * k / faltam.length);
-        try { const it = await lerItem(cert, n); lib.itens = lib.itens.filter((x) => x.numero !== n).concat(it).sort((a, b) => a.numero - b.numero); } catch (e) { log('  item ' + n + ': ' + e.message); }
+        log('  ' + cert.sigla + ' ' + cert.n + ' item ' + n + ':'); try { const it = await lerItem(cert, n, lib.itens.find((x) => x.numero === n)); lib.itens = lib.itens.filter((x) => x.numero !== n).concat(it).sort((a, b) => a.numero - b.numero); } catch (e) { log('    ' + e.message); }
       }
+    }
+
     }
 
     // ---------- 5. publicar ----------
     lista.forEach((c) => { delete c.__mudou; delete c.__novo; });
     D.estado.certames = lista;
-    D.estado.atualizadoEm = new Date().toISOString();
+    if (modo === 'certames') D.estado.atualizadoEm = new Date().toISOString();
     const dados = JSON.stringify(D).replace(/</g, '\\u003c');
     const novo = html.slice(0, mJ.index) + '<script type="application/json" id="dados">' + dados + '</script>' + html.slice(mJ.index + mJ[0].length);
     try { pop.close(); } catch (e) { /* ok */ }
@@ -333,9 +370,9 @@
     const b64 = btoa(unescape(encodeURIComponent(novo)));
     const agora = new Date(), dd = (x) => String(x).padStart(2, '0');
     const quando = dd(agora.getDate()) + '/' + dd(agora.getMonth() + 1) + '/' + agora.getFullYear() + ' - ' + dd(agora.getHours()) + ':' + dd(agora.getMinutes()) + 'h';
-    await GH('/contents/' + CFG.arquivo, {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({message: 'Atualiza painel: dados do Compras de ' + quando, content: b64, sha: meta.sha, branch: CFG.branch})});
+    await GH('/contents/' + CFG.arquivo, {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({message: (modo === 'bibliotecas' ? 'Organiza bibliotecas: ' : 'Atualiza painel: dados do Compras de ') + quando, content: b64, sha: meta.sha, branch: CFG.branch})});
     fase('Painel atualizado', 100);
-    log('Publicado. O site atualiza em cerca de 1 minuto: ' + CFG.site);
+    log('Publicado em ' + seg0() + '. O site atualiza em cerca de 1 minuto: ' + CFG.site);
     fim('<a href="' + CFG.site + '" target="_blank" style="display:inline-block;padding:6px 14px;background:#0b2f63;color:#fff;border-radius:4px;text-decoration:none">Abrir o painel</a> <button id="ct-fechar" style="padding:6px 14px">Fechar</button>');
     $('ct-fechar').onclick = () => box.remove();
   } catch (e) {

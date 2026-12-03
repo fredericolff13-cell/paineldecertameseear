@@ -14,8 +14,10 @@ O atualizador só conduz as telas do Compras com o login de quem clicou. Ele nã
 ## Uso (cada atualização)
 
 1. Entre no Compras.gov.br (perfil Governo) e fique na Área de Trabalho.
-2. Clique no favorito **Atualizar certames** e, no quadro azul, em **Começar a atualização**.
-3. Não feche a aba nem a janela de apoio; acompanhe o quadro azul.
+2. Clique no favorito **Atualizar certames**. No quadro azul, escolha:
+   - **Atualizar certames**: situação, objeto e certames novos. Leva poucos minutos; use no dia a dia.
+   - **Organizar bibliotecas**: atende a fila de pedidos do site e copia os documentos de cada item para o painel. Leva alguns minutos por item; o quadro mostra quantos pedidos estão aguardando.
+3. Não feche a aba nem a janela do Compras que abrir; acompanhe o quadro azul. Cada item mostra quanto tempo levou em cada etapa.
 
 ## Instalação (uma vez por computador)
 
