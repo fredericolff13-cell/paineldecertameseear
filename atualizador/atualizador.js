@@ -55,7 +55,7 @@
 
   try {
     // ---------- conferências ----------
-    if (!/estaleiro\.serpro\.gov\.br$/.test(location.hostname) || !/comprasnet-area-trabalho-web\/seguro\/governo\/area-trabalho/.test(location.pathname)) {
+    if (!/estaleiro\.serpro\.gov\.br$/.test(location.hostname) || !/comprasnet-area-trabalho-web\/seguro\/governo\/area-trabalho\/?$/.test(location.pathname)) {
       throw new Error('Abra a Área de Trabalho do Compras.gov.br (perfil Governo, já logado) e clique de novo no favorito.');
     }
     const token = localStorage.getItem(CFG.tokenKey);
@@ -66,15 +66,28 @@
       return r;
     };
 
-    // A janela de apoio precisa ser aberta por um clique.
+    // A janela de apoio nasce de um botão "Julgar" (ou similar) da Área de Trabalho, para herdar o acesso aos módulos do Compras.
+    fase('Preparando…', 1);
+    const atalhos = () => [...document.querySelectorAll('[role=link],a')].filter((e) => /^(Julgar|Habilitar|Decidir recurso|Adjudicar|Homologar)$/.test(e.textContent.trim()));
+    await esperar(() => atalhos().length > 0, 20000);
     fase('Pronto para começar', 1);
-    log('Leva de 5 a 20 minutos, conforme os pedidos na fila. Uma janela de apoio vai abrir: não feche nem ela nem esta aba.');
+    log('Leva de 5 a 20 minutos, conforme os pedidos na fila. Uma janela do Compras vai abrir: não feche nem ela nem esta aba.');
     await new Promise((resolve) => {
       $('ct-acao').innerHTML = '<button id="ct-comecar" style="padding:8px 18px;background:#0b2f63;color:#fff;border:2px solid #c9a13b;border-radius:6px;font-weight:700;cursor:pointer">Começar a atualização</button>';
-      $('ct-comecar').onclick = () => { pop = window.open('about:blank', 'certames_apoio', 'width=1100,height=700'); try { window.focus(); } catch (e) { /* ok */ } $('ct-acao').innerHTML = ''; resolve(); };
+      $('ct-comecar').onclick = () => {
+        const orig = window.open;
+        window.open = function () { pop = orig.apply(window, arguments); window.open = orig; return pop; };
+        setTimeout(() => { if (window.open !== orig) window.open = orig; }, 8000);
+        const a = atalhos()[0];
+        if (a) a.click(); else { window.open = orig; pop = orig.call(window, 'about:blank', 'certames_apoio', 'width=1100,height=700'); }
+        $('ct-acao').innerHTML = '';
+        resolve();
+      };
     });
-    if (!pop) throw new Error('o Chrome bloqueou a janela de apoio. Clique no ícone de pop-up bloqueado na barra de endereço, escolha "Sempre permitir" para o Compras.gov.br e clique de novo no favorito.');
-    try { pop.document.title = 'Atualizador de certames - não feche'; pop.document.body.innerHTML = '<p style="font:14px Arial;padding:20px">Janela de apoio do atualizador do Painel de Certames EEAR. Não feche: ela se fecha sozinha no fim.</p>'; } catch (e) { /* ok */ }
+    await esperar(() => pop, 9000);
+    if (!pop) throw new Error('a janela do Compras não abriu. Se o Chrome bloqueou um pop-up, escolha "Sempre permitir" para o Compras.gov.br e clique de novo no favorito.');
+    await esperar(() => pop.document && pop.document.readyState === 'complete' && /comprasnet-web/.test(pop.location.pathname), 30000);
+    try { window.focus(); } catch (e) { /* ok */ }
 
     // ---------- painel atual ----------
     fase('Lendo o painel publicado…', 3);
@@ -128,13 +141,7 @@
     if (lista.length < Object.keys(antigos).length * 0.8) throw new Error('a busca trouxe só ' + lista.length + ' certames (o painel tem ' + Object.keys(antigos).length + '). Nada foi publicado; tente de novo.');
     log('Certames de ' + CFG.ano + ': ' + lista.length + ' (' + lista.filter((c) => c.__novo).length + ' novos, ' + lista.filter((c) => c.__mudou).length + ' com mudança de situação).');
 
-    // ---------- 2. abrir o módulo de seleção de fornecedores na janela de apoio ----------
-    fase('Abrindo o módulo de seleção de fornecedores…', 20);
-    const lk = [...document.querySelectorAll('a[href]')].find((a) => /\/comprasnet-web\//.test(a.href));
-    let selecaoOk = false;
-    if (lk) { await abrir(lk.href, (d) => /selecao-fornecedores|acesso-nao|nao-encontrada/.test(pop.location.pathname) && texto(d).length > 200, 40000); selecaoOk = !naoAutorizado(pop); }
-    if (!selecaoOk) log('Aviso: não consegui abrir o módulo de seleção por um link da Área de Trabalho; vou tentar direto.');
-
+    // ---------- 2. objeto, abertura e itens na seleção de fornecedores ----------
     const SEL = ['Em Julgamento', 'Em Habilitação', 'Decidindo Recursos (pelo agente de contratação)', 'Homologado', 'Adjudicado', 'Em Recurso'];
     const lerSelecao = async (c) => {
       const ok = await abrir(BASE + '/comprasnet-web/seguro/governo/selecao-fornecedores?etapa=JP&identificador=' + c.id,
@@ -199,6 +206,27 @@
     const pend = (Array.isArray(fila) ? fila : []).filter((p) => p && p.uid && !D.atendidos[p.uid]);
     log('Pedidos pendentes: ' + pend.length + '.');
     const numeros = (s) => { const out = new Set(); String(s).split(/[,;\s]+/).forEach((t) => { const r = t.match(/^(\d+)(?:-(\d+))?$/); if (!r) return; const a = +r[1], b = r[2] ? +r[2] : a; for (let i = Math.min(a, b); i <= Math.max(a, b) && out.size < 60; i++) out.add(i); }); return [...out]; };
+    const INFO = {};
+    const listarItens = async (cert) => {
+      const ok = await abrir(BASE + '/comprasnet-web/seguro/governo/selecao-fornecedores?etapa=JP&identificador=' + cert.id,
+        (d) => naoAutorizado(pop) || [...d.querySelectorAll('button')].some((b) => /^Página \d+$/.test(b.getAttribute('aria-label') || '')) || btnAria(d, 'Mostrar detalhes do item').length > 0, 30000);
+      if (!ok || naoAutorizado(pop)) throw new Error('a lista de itens não abriu');
+      hook(pop);
+      const nums = new Set(); let maxN = 0;
+      const junta = () => pop.__ctCap.filter((c) => /\/itens\/em-selecao-fornecedores/.test(c.u) && c.st < 300).forEach((c) => { try { JSON.parse(c.b).forEach((x) => { if (x.numero > maxN) maxN = x.numero; if (x.tipo === 'I') { nums.add(x.numero); INFO[cert.id + ':' + x.numero] = x; } }); } catch (e) { /* ok */ } });
+      const p1 = [...pop.document.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') || '') === 'Página 1');
+      let n1 = pop.__ctCap.length;
+      if (p1) { const p2 = [...pop.document.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') || '') === 'Página 2'); if (p2) { p2.click(); await novasResp(pop, n1, 8000); n1 = pop.__ctCap.length; } p1.click(); await novasResp(pop, n1, 8000); }
+      junta();
+      for (let p = 0; p < 60; p++) {
+        const nb = [...pop.document.querySelectorAll('button')].find((b) => /Próxima/i.test(b.getAttribute('aria-label') || '') && !b.disabled);
+        if (!nb) break;
+        n1 = pop.__ctCap.length; nb.click(); await novasResp(pop, n1, 8000); if (pop.__ctCap.length === n1) break; junta();
+      }
+      // itens que estão dentro de grupos não aparecem soltos na lista: tenta os números que faltam
+      for (let i = 1; i <= Math.max(maxN, ...nums, 0); i++) nums.add(i);
+      return [...nums].sort((a, b) => a - b).slice(0, 120);
+    };
     const lerItem = async (cert, n) => {
       const ok = await abrir(BASE + '/comprasnet-web/seguro/governo/selecao-fornecedores/item/' + n + '?identificador=' + cert.id + '&etapa=JP',
         (d) => naoAutorizado(pop) || btnAria(d, 'Mostrar proposta do item').length > 0 || /Nenhuma proposta|não há propostas/i.test(texto(d)), 35000);
@@ -224,15 +252,18 @@
         const ad = anex[cnpj.replace(/\D/g, '')] || [];
         return {pos: i + 1, cnpj, nome: iv >= 2 ? t[iv - 2] : '', uf: iv >= 1 ? t[iv - 1] : '', valor: brl(t.find((s) => /^R\$/.test(s))), situacao: sit, marca: pega('Marca/Fabricante'), modelo: pega('Modelo/Versão'), anexos: ad};
       });
-      return {numero: n, descricao, situacao: '', qtd: +(vNum('Qtde solicitada') || 0) || null, valorEstimadoUnit: brl(vNum('Valor estimado (unitário)')), detalhe: '', fornecedores: forn};
+      if (!forn.length && !descricao) throw new Error('item ' + n + ' sem propostas visíveis');
+      const inf = INFO[cert.id + ':' + n] || {};
+      return {numero: n, descricao: inf.descricao || descricao, situacao: '', qtd: inf.quantidadeSolicitada || +(vNum('Qtde solicitada') || 0) || null, valorEstimadoUnit: inf.valorEstimadoUnitario != null ? inf.valorEstimadoUnitario : brl(vNum('Valor estimado (unitário)')), detalhe: '', fornecedores: forn};
     };
     for (let k = 0; k < pend.length; k++) {
       const p = pend[k];
       const cert = lista.find((c) => c.id === p.id);
       const rot = (p.sigla || 'PE') + ' ' + p.pregao + '/' + CFG.ano;
       if (!cert) { D.atendidos[p.uid] = {status: 'Erro', resposta: 'Certame não encontrado na busca do ano.'}; continue; }
-      const nums = numeros(p.itens);
-      if (!nums.length) { D.atendidos[p.uid] = {status: 'Erro', resposta: 'Informe números de itens (ex.: 8, 9, 12-14). Grupos ainda não são lidos automaticamente.'}; continue; }
+      let nums = numeros(p.itens);
+      if (!nums.length && /todos|tudo|todas/i.test(p.itens || '')) { try { fase('Pedido ' + (k + 1) + ': listando os itens de ' + rot, null); nums = await listarItens(cert); log('  ' + rot + ': ' + nums.length + ' itens a ler.'); } catch (e) { log('  ' + rot + ': ' + e.message); } }
+      if (!nums.length) { D.atendidos[p.uid] = {status: 'Erro', resposta: 'Informe números de itens (ex.: 8, 9, 12-14) ou "Todos".'}; continue; }
       let lib = D.bibliotecas.find((l) => l.id === cert.id);
       if (!lib) { lib = {pregao: cert.n, ano: +CFG.ano, id: cert.id, itens: []}; D.bibliotecas.push(lib); }
       const feitos = [], falhas = [];
