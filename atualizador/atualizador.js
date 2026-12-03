@@ -166,7 +166,8 @@
     }
 
     // ---------- 3. Divulgação de Compras (contratações diretas e títulos de preparação) ----------
-    const precisaDiv = lista.filter((c) => (!c.obj || c.objFonte) || (['IN', 'DL', 'CR', 'DE'].includes(c.sigla) && !c.exec));
+    // div = já procurado na Divulgação sem sucesso; só tenta de novo se a situação mudar
+    const precisaDiv = lista.filter((c) => !(c.div && !c.__mudou) && ((!c.obj || c.objFonte) || (['IN', 'DL', 'CR', 'DE'].includes(c.sigla) && !c.exec)));
     if (precisaDiv.length) {
       fase('Lendo a Divulgação de Compras…', 55);
       await abrir(BASE + '/comprasnet-artefatos-web/execucao', (d) => [...d.querySelectorAll('button')].some((b) => b.innerText.trim() === 'Contratações Minhas UASG'), 40000);
@@ -197,6 +198,7 @@
         const ok = await abrir(BASE + '/comprasnet-artefatos-web/execucao/resume?id=' + encodeURIComponent(c.exec), (d) => linhas(d).includes('Objeto'), 25000);
         if (ok) { const L = linhas(pop.document), i = L.indexOf('Objeto'); if (i >= 0 && L[i + 1]) { c.obj = L[i + 1]; delete c.objFonte; } }
       }
+      precisaDiv.forEach((c) => { if (!c.obj || c.objFonte || (['IN', 'DL', 'CR', 'DE'].includes(c.sigla) && !c.exec)) c.div = 1; else delete c.div; });
     }
 
     // ---------- 4. fila de pedidos de biblioteca ----------
@@ -237,9 +239,13 @@
       const descricao = iN >= 0 ? cab[iN].replace(new RegExp('^' + n + '\\s+'), '') : '';
       const vNum = (rot) => { const i = cab.indexOf(rot); return i >= 0 ? cab[i + 1] : ''; };
       const brl = (s) => { const m = String(s || '').match(/R\$\s*([\d.]+,\d+)/); return m ? +m[1].replace(/\./g, '').replace(',', '.') : null; };
-      for (const b of btnAria(d, 'Mostrar proposta do item')) { b.click(); await wait(700); }
-      await wait(800);
-      for (const t of [...d.querySelectorAll('p-tab')].filter((e) => /^anexos$/i.test(e.innerText.trim()))) { const n2 = pop.__ctCap.length; t.click(); await novasResp(pop, n2, 6000); }
+      for (const b of btnAria(d, 'Mostrar proposta do item')) { b.click(); await wait(120); }
+      await esperar(() => btnAria(d, 'Mostrar proposta do item').length === 0, 6000, 200);
+      const abas = [...d.querySelectorAll('p-tab')].filter((e) => /^anexos$/i.test(e.innerText.trim()));
+      const antes = pop.__ctCap.filter((c) => /participacao\/\d+\/anexos/.test(c.u)).length;
+      for (const t of abas) { t.click(); await wait(120); }
+      await esperar(() => pop.__ctCap.filter((c) => /participacao\/\d+\/anexos/.test(c.u)).length >= antes + abas.length, 15000, 250);
+      await wait(400);
       const anex = {};
       pop.__ctCap.forEach((c) => { const m = c.u.match(/participacao\/(\d+)\/anexos/); if (m && c.st < 300) { try { anex[m[1]] = JSON.parse(c.b).map((a) => ({nome: a.nomeOriginal, data: String(a.dataHora || '').slice(0, 16).replace('T', ' ')})); } catch (e) { /* ok */ } } });
       const forn = btnAria(d, 'Ocultar proposta do item').map((b, i) => {
