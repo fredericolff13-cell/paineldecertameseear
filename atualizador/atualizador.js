@@ -28,6 +28,8 @@
   const log = (t) => { $('ct-log').textContent += t + '\n'; };
   const fim = (html) => { $('ct-acao').innerHTML = html; window.__CERT_RODANDO = false; };
   let pop = null;
+  let caiu = false; // sessão do Compras expirou durante a rodada
+  const MSG_SESSAO = 'Sua sessão do Compras.gov.br expirou.';
   const erro = (t) => { try { if (pop) pop.close(); } catch (e) { /* ok */ } fase('Não foi possível concluir', null); $('ct-bar').style.background = '#c2372f'; log('ERRO: ' + t); fim('<button id="ct-fechar" style="padding:6px 14px">Fechar</button>'); $('ct-fechar').onclick = () => box.remove(); };
 
   // ---------- utilidades de tela ----------
@@ -56,6 +58,7 @@
   const btnAria = (d, nome) => [...d.querySelectorAll('button')].filter((b) => (b.getAttribute('aria-label') || '') === nome);
   const linhas = (d) => texto(d).split('\n').map((s) => s.trim()).filter(Boolean);
   const naoAutorizado = (w) => /acesso-nao-autorizado|compra-nao-encontrada|situacao-compra-nao-permite/.test(w.location.pathname);
+  const semSessao = (w) => { try { if (/acesso-nao-autorizado/.test(w.location.pathname)) { caiu = true; return true; } } catch (e) { /* ok */ } return false; };
 
   try {
     // ---------- conferências ----------
@@ -112,6 +115,8 @@
     await esperar(() => pop, 9000);
     if (!pop) throw new Error('a janela do Compras não abriu. Se o Chrome bloqueou um pop-up, escolha "Sempre permitir" para o Compras.gov.br e clique de novo no favorito.');
     await esperar(() => pop.document && pop.document.readyState === 'complete' && /comprasnet-web/.test(pop.location.pathname), 30000);
+    await wait(1500);
+    if (semSessao(pop)) throw new Error(MSG_SESSAO + ' Entre de novo no Compras (gov.br), volte à página inicial da Área de Trabalho e clique no favorito. Nada foi alterado.');
     try { window.focus(); } catch (e) { /* ok */ }
 
     let lista = (D.estado.certames || []).map((c) => ({...c}));
@@ -162,6 +167,7 @@
     const lerSelecao = async (c) => {
       const ok = await abrir(BASE + '/comprasnet-web/seguro/governo/selecao-fornecedores?etapa=JP&identificador=' + c.id,
         (d) => naoAutorizado(pop) || btnAria(d, 'Informações adicionais da compra').length > 0, 30000);
+      if (semSessao(pop)) return false;
       if (!ok || naoAutorizado(pop)) return false;
       const reg = texto(pop.document).match(/de (\d+) registro/);
       btnAria(pop.document, 'Informações adicionais da compra')[0].click();
@@ -176,6 +182,7 @@
     const precisaSel = lista.filter((c) => ['PE', 'DE', 'CE'].includes(c.sigla) && SEL.includes(c.sit) && (!c.det || c.__mudou || c.__novo || !c.obj || c.objFonte));
     log('Detalhes a ler na seleção de fornecedores: ' + precisaSel.length + '.');
     for (let k = 0; k < precisaSel.length; k++) {
+      if (caiu) break;
       const c = precisaSel[k];
       fase('Lendo objeto e itens: ' + c.sigla + ' ' + c.n + '/' + CFG.ano + ' (' + (k + 1) + ' de ' + precisaSel.length + ')', 22 + 30 * k / Math.max(1, precisaSel.length));
       try { if (!(await lerSelecao(c))) log('  ' + c.sigla + ' ' + c.n + ': tela não abriu.'); } catch (e) { log('  ' + c.sigla + ' ' + c.n + ': ' + e.message); }
@@ -184,7 +191,7 @@
     // ---------- 3. Divulgação de Compras (contratações diretas e títulos de preparação) ----------
     // div = já procurado na Divulgação sem sucesso; só tenta de novo se a situação mudar
     const precisaDiv = lista.filter((c) => !(c.div && !c.__mudou) && ((!c.obj || c.objFonte) || (['IN', 'DL', 'CR', 'DE'].includes(c.sigla) && !c.exec)));
-    if (precisaDiv.length) {
+    if (precisaDiv.length && !caiu) {
       fase('Lendo a Divulgação de Compras…', 55);
       await abrir(BASE + '/comprasnet-artefatos-web/execucao', (d) => [...d.querySelectorAll('button')].some((b) => b.innerText.trim() === 'Contratações Minhas UASG'), 40000);
       hook(pop);
@@ -208,13 +215,14 @@
       const resumo = lista.filter((c) => ['IN', 'DL', 'CR', 'DE'].includes(c.sigla) && (!c.obj || c.objFonte || !c.exec));
       lista.filter((c) => c.sigla === 'PE' && (!c.obj || c.objFonte)).forEach((c) => { const x = acha(c); if (x && x.tit) { c.obj = x.tit.replace(/\s+/g, ' ').trim(); c.objFonte = 'titulo'; } });
       for (let k = 0; k < resumo.length; k++) {
+        if (caiu || semSessao(pop)) break;
         const c = resumo[k]; const x = acha(c); if (x) c.exec = String(x.exec);
         if (!c.exec) continue;
         fase('Lendo objeto: ' + c.sigla + ' ' + c.n + '/' + CFG.ano + ' (' + (k + 1) + ' de ' + resumo.length + ')', 58 + 12 * k / Math.max(1, resumo.length));
         const ok = await abrir(BASE + '/comprasnet-artefatos-web/execucao/resume?id=' + encodeURIComponent(c.exec), (d) => linhas(d).includes('Objeto'), 25000);
         if (ok) { const L = linhas(pop.document), i = L.indexOf('Objeto'); if (i >= 0 && L[i + 1]) { c.obj = L[i + 1]; delete c.objFonte; } }
       }
-      precisaDiv.forEach((c) => { if (!c.obj || c.objFonte || (['IN', 'DL', 'CR', 'DE'].includes(c.sigla) && !c.exec)) c.div = 1; else delete c.div; });
+      if (!caiu) precisaDiv.forEach((c) => { if (!c.obj || c.objFonte || (['IN', 'DL', 'CR', 'DE'].includes(c.sigla) && !c.exec)) c.div = 1; else delete c.div; });
     }
 
     log('Certames lidos em ' + seg0() + '.');
@@ -241,6 +249,7 @@
     const listarItens = async (cert) => {
       const ok = await abrir(BASE + '/comprasnet-web/seguro/governo/selecao-fornecedores?etapa=JP&identificador=' + cert.id,
         (d) => naoAutorizado(pop) || [...d.querySelectorAll('button')].some((b) => /^Página \d+$/.test(b.getAttribute('aria-label') || '')) || btnAria(d, 'Mostrar detalhes do item').length > 0, 30000);
+      if (semSessao(pop)) throw new Error(MSG_SESSAO);
       if (!ok || naoAutorizado(pop)) throw new Error('a lista de itens não abriu');
       hook(pop);
       const nums = new Set(); let maxN = 0;
@@ -273,6 +282,7 @@
       const t0 = Date.now();
       const ok = await abrir(BASE + '/comprasnet-web/seguro/governo/selecao-fornecedores/item/' + n + '?identificador=' + cert.id + '&etapa=JP',
         (d) => naoAutorizado(pop) || btnAria(d, 'Mostrar proposta do item').length > 0 || /Nenhuma proposta|não há propostas/i.test(texto(d)), 35000);
+      if (semSessao(pop)) throw new Error(MSG_SESSAO);
       if (!ok || naoAutorizado(pop)) throw new Error('item ' + n + ' não abriu');
       hook(pop);
       const d = pop.document;
@@ -323,9 +333,10 @@
       log('    ' + forn.length + ' fornecedores, ' + comLink + ' de ' + total + ' anexos com link (' + enviados + ' copiados agora) · tempo: abrir ' + tCarga + ', propostas ' + tProp + ', anexos ' + tLista + ', links ' + tLinks + ', cópia ' + tCopia + ', total ' + seg(t0));
       if (!forn.length && !descricao) throw new Error('item ' + n + ' sem propostas visíveis');
       const inf = INFO[cert.id + ':' + n] || {};
-      return {numero: n, descricao: inf.descricao || descricao || (prev && prev.descricao) || '', situacao: '', qtd: inf.quantidadeSolicitada || +(vNum('Qtde solicitada') || 0) || (prev && prev.qtd) || null, valorEstimadoUnit: inf.valorEstimadoUnitario != null ? inf.valorEstimadoUnitario : (brl(vNum('Valor estimado (unitário)')) ?? (prev && prev.valorEstimadoUnit) ?? null), detalhe: '', fornecedores: forn};
+      return {numero: n, lidoEm: new Date().toISOString(), descricao: inf.descricao || descricao || (prev && prev.descricao) || '', situacao: '', qtd: inf.quantidadeSolicitada || +(vNum('Qtde solicitada') || 0) || (prev && prev.qtd) || null, valorEstimadoUnit: inf.valorEstimadoUnitario != null ? inf.valorEstimadoUnitario : (brl(vNum('Valor estimado (unitário)')) ?? (prev && prev.valorEstimadoUnit) ?? null), detalhe: '', fornecedores: forn};
     };
     for (let k = 0; k < pend.length; k++) {
+      if (caiu) break;
       const p = pend[k];
       const cert = lista.find((c) => c.id === p.id);
       const rot = (p.sigla || 'PE') + ' ' + p.pregao + '/' + CFG.ano;
@@ -337,19 +348,25 @@
       if (!lib) { lib = {pregao: cert.n, ano: +CFG.ano, id: cert.id, itens: []}; D.bibliotecas.push(lib); }
       const feitos = [], falhas = [];
       for (const n of nums) {
+        if (caiu) break;
+        // item já lido depois do pedido (rodada anterior interrompida) e com todos os documentos: não refaz
+        const ja = lib.itens.find((x) => x.numero === n);
+        if (ja && ja.lidoEm && p.criadoEm && ja.lidoEm >= p.criadoEm && (ja.fornecedores || []).every((f) => (f.anexos || []).every((a) => a.url))) { feitos.push(n); continue; }
         fase('Pedido ' + (k + 1) + ' de ' + pend.length + ': ' + rot + ', item ' + n, 74 + 18 * k / Math.max(1, pend.length));
         log('  ' + rot + ' item ' + n + ':'); try { const it = await lerItem(cert, n, lib.itens.find((x) => x.numero === n)); lib.itens = lib.itens.filter((x) => x.numero !== n).concat(it).sort((a, b) => a.numero - b.numero); feitos.push(n); } catch (e) { falhas.push(n); log('  ' + rot + ' item ' + n + ': ' + e.message); }
       }
       lib.atualizadoEm = new Date().toISOString();
+      if (caiu) { log('  ' + rot + ': interrompido pela sessão; continua na próxima rodada (' + feitos.length + ' itens já prontos).'); break; }
       D.atendidos[p.uid] = feitos.length ? {status: 'Pronto', resposta: 'Itens organizados: ' + feitos.join(', ') + (falhas.length ? '. Não abriram: ' + falhas.join(', ') : '') + '.'} : {status: 'Erro', resposta: 'Nenhum item abriu: ' + falhas.join(', ') + '.'};
     }
 
     // ---------- 4b. documentos das bibliotecas antigas ainda sem link ----------
-    if (token && !TESTE) {
+    if (token && !TESTE && !caiu) {
       const faltam = [];
       D.bibliotecas.forEach((lib) => (lib.itens || []).forEach((it) => { if ((it.fornecedores || []).some((f) => (f.anexos || []).some((a) => !a.url))) faltam.push([lib, it.numero]); }));
       if (faltam.length) log('Itens com documentos ainda sem link: ' + faltam.length + '.');
       for (let k = 0; k < faltam.length; k++) {
+        if (caiu) break;
         const [lib, n] = faltam[k]; const cert = lista.find((c) => c.id === lib.id); if (!cert) continue;
         fase('Copiando documentos: ' + cert.sigla + ' ' + cert.n + '/' + CFG.ano + ', item ' + n + ' (' + (k + 1) + ' de ' + faltam.length + ')', 92 + 3 * k / faltam.length);
         log('  ' + cert.sigla + ' ' + cert.n + ' item ' + n + ':'); try { const it = await lerItem(cert, n, lib.itens.find((x) => x.numero === n)); lib.itens = lib.itens.filter((x) => x.numero !== n).concat(it).sort((a, b) => a.numero - b.numero); } catch (e) { log('    ' + e.message); }
@@ -371,7 +388,8 @@
     const agora = new Date(), dd = (x) => String(x).padStart(2, '0');
     const quando = dd(agora.getDate()) + '/' + dd(agora.getMonth() + 1) + '/' + agora.getFullYear() + ' - ' + dd(agora.getHours()) + ':' + dd(agora.getMinutes()) + 'h';
     await GH('/contents/' + CFG.arquivo, {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({message: (modo === 'bibliotecas' ? 'Organiza bibliotecas: ' : 'Atualiza painel: dados do Compras de ') + quando, content: b64, sha: meta.sha, branch: CFG.branch})});
-    fase('Painel atualizado', 100);
+    fase(caiu ? 'Sessão expirou: publiquei o que ficou pronto' : 'Painel atualizado', 100);
+    if (caiu) { $('ct-bar').style.background = '#c9a13b'; log(MSG_SESSAO + ' O que já estava pronto foi publicado. Entre de novo no Compras e rode o mesmo botão para continuar de onde parou.'); }
     log('Publicado em ' + seg0() + '. O site atualiza em cerca de 1 minuto: ' + CFG.site);
     fim('<a href="' + CFG.site + '" target="_blank" style="display:inline-block;padding:6px 14px;background:#0b2f63;color:#fff;border-radius:4px;text-decoration:none">Abrir o painel</a> <button id="ct-fechar" style="padding:6px 14px">Fechar</button>');
     $('ct-fechar').onclick = () => box.remove();
