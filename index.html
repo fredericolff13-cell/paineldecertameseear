@@ -80,6 +80,7 @@ tr.sel td{background:var(--soft)}
 .files li{padding:2px 0 2px 18px;position:relative;overflow-wrap:anywhere}
 .files li::before{content:"";position:absolute;left:0;top:.5em;width:9px;height:11px;border:1.5px solid var(--fab-gold);border-top-right-radius:3px}
 .nofiles{color:var(--mute);font-size:12px}
+.files a.doc{color:var(--fab-ink);font-weight:600;text-decoration:underline;text-underline-offset:2px}.files a.doc:hover{color:var(--fab-gold)}
 .tag{display:inline-block;padding:1px 8px;border-radius:999px;border:1px solid currentColor;font-size:11px;white-space:nowrap}
 .tag.ok{color:var(--ok)}.tag.warn{color:var(--warn)}.tag.bad{color:var(--bad)}.tag.mute{color:var(--mute)}
 .scrim{position:fixed;inset:0;background:rgba(6,16,34,.6);display:none;align-items:center;justify-content:center;padding:16px;z-index:9}
@@ -279,7 +280,7 @@ function biblioteca(){
         <td class="r">${brl(f.valor)}</td>
         <td><span class="tag ${f.situacao==='Aceita'?'ok':(/Recus|Desclass|Inabil/.test(f.situacao||'')?'bad':'mute')}">${esc(f.situacao||'Não convocado')}</span></td>
         <td>${esc([f.marca,f.modelo].filter(Boolean).join(' / '))}</td>
-        <td>${f.anexos?.length?`<ul class="files">${f.anexos.map(a=>`<li>${esc(a.nome)} <span class="proc" style="display:inline">${esc(a.data||'')}</span></li>`).join('')}</ul>`:'<span class="nofiles">Nenhum anexo enviado</span>'}</td></tr>`).join('')}
+        <td>${f.anexos?.length?`<ul class="files">${f.anexos.map(a=>`<li>${/^https:\/\/[\w.-]+\.public\.blob\.vercel-storage\.com\//.test(a.url||'')?`<a class="doc" href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.nome)}</a>`:`${esc(a.nome)} <span class="proc" style="display:inline">(disponível no Compras)</span>`} <span class="proc" style="display:inline">${esc(a.data||'')}</span></li>`).join('')}</ul>`:'<span class="nofiles">Nenhum anexo enviado</span>'}</td></tr>`).join('')}
       </tbody></table></div></article>`}).join('')||'<p class="empty">Biblioteca sem itens ainda.</p>';
 }
 

@@ -32,6 +32,8 @@
   const hook = (w) => {
     if (w.__ctCap) return;
     w.__ctCap = [];
+    const A = w.HTMLAnchorElement.prototype, ac = A.click;
+    A.click = function () { if (this.download && /^blob:/.test(this.href || '')) return; return ac.apply(this, arguments); };
     const X = w.XMLHttpRequest.prototype, o = X.open, s = X.send;
     X.open = function (m, u) { this.__ctU = String(u); return o.apply(this, arguments); };
     X.send = function () {
@@ -208,6 +210,15 @@
     const pend = (Array.isArray(fila) ? fila : []).filter((p) => p && p.uid && !D.atendidos[p.uid]);
     log('Pedidos pendentes: ' + pend.length + '.');
     const numeros = (s) => { const out = new Set(); String(s).split(/[,;\s]+/).forEach((t) => { const r = t.match(/^(\d+)(?:-(\d+))?$/); if (!r) return; const a = +r[1], b = r[2] ? +r[2] : a; for (let i = Math.min(a, b); i <= Math.max(a, b) && out.size < 60; i++) out.add(i); }); return [...out]; };
+    let blobCli = null;
+    const enviarAnexo = async (cert, n, cnpj, nome, url) => {
+      if (TESTE || !token) return '';
+      if (!blobCli) blobCli = await import('https://esm.sh/@vercel/blob@1/client');
+      const arq = await fetch(url).then((r) => { if (!r.ok) throw new Error('arquivo ' + r.status); return r.blob(); });
+      const limpo = String(nome).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w.\- ]+/g, '_').replace(/\s+/g, ' ').trim().slice(0, 150) || 'anexo';
+      const r = await blobCli.upload('anexos/' + cert.id + '/' + n + '/' + cnpj + '/' + limpo, arq, {access: 'public', handleUploadUrl: CFG.site + '/api/anexos', clientPayload: JSON.stringify({gh: token}), multipart: arq.size > 8 * 1024 * 1024});
+      return r.url;
+    };
     const INFO = {};
     const listarItens = async (cert) => {
       const ok = await abrir(BASE + '/comprasnet-web/seguro/governo/selecao-fornecedores?etapa=JP&identificador=' + cert.id,
@@ -248,8 +259,25 @@
       await wait(400);
       const anex = {};
       pop.__ctCap.forEach((c) => { const m = c.u.match(/participacao\/(\d+)\/anexos/); if (m && c.st < 300) { try { anex[m[1]] = JSON.parse(c.b).map((a) => ({nome: a.nomeOriginal, data: String(a.dataHora || '').slice(0, 16).replace('T', ' ')})); } catch (e) { /* ok */ } } });
+      // copia cada anexo para o armazenamento do painel (o Compras só entrega o arquivo com login)
+      const botoes = [...d.querySelectorAll('button')].filter((b) => /^Fazer download do arquivo /.test(b.getAttribute('aria-label') || ''));
+      let enviados = 0;
+      for (const b of botoes) {
+        const n3 = pop.__ctCap.length; b.click();
+        await esperar(() => pop.__ctCap.slice(n3).some((c) => /\/v2\/.*participacao\/\d+\/anexos\//.test(c.u)), 15000, 200);
+        const resp = pop.__ctCap.slice(n3).find((c) => /\/v2\/.*participacao\/\d+\/anexos\//.test(c.u));
+        if (!resp || resp.st >= 300) continue;
+        try {
+          const j = JSON.parse(resp.b); const cn = (resp.u.match(/participacao\/(\d+)\/anexos/) || [])[1];
+          const lst = anex[cn] || []; const alvo = lst.find((a) => a.nome === j.nomeOriginal && !a.url);
+          if (alvo && j.url) { alvo.url = await enviarAnexo(cert, n, cn, j.nomeOriginal, j.url); if (alvo.url) enviados++; else delete alvo.url; }
+        } catch (e) { log('    anexo não copiado: ' + e.message); }
+      }
+      if (botoes.length) log('    ' + enviados + ' de ' + botoes.length + ' anexos copiados para o painel.');
       const forn = btnAria(d, 'Ocultar proposta do item').map((b, i) => {
         let el = b; for (let k = 0; k < 8 && !/\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}/.test(el.innerText); k++) el = el.parentElement;
+        const umCnpj = (x) => ((x.innerText || '').match(/\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}/g) || []).length === 1;
+        for (let k = 0; k < 6 && el.parentElement && umCnpj(el.parentElement); k++) el = el.parentElement;
         const t = el.innerText.split('\n').map((s) => s.trim()).filter(Boolean);
         const cnpj = t.find((s) => /\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}/.test(s)) || '';
         const iv = t.indexOf('Valor ofertado (unitário)');
@@ -279,6 +307,18 @@
       }
       lib.atualizadoEm = new Date().toISOString();
       D.atendidos[p.uid] = feitos.length ? {status: 'Pronto', resposta: 'Itens organizados: ' + feitos.join(', ') + (falhas.length ? '. Não abriram: ' + falhas.join(', ') : '') + '.'} : {status: 'Erro', resposta: 'Nenhum item abriu: ' + falhas.join(', ') + '.'};
+    }
+
+    // ---------- 4b. documentos das bibliotecas antigas ainda sem link ----------
+    if (token && !TESTE) {
+      const faltam = [];
+      D.bibliotecas.forEach((lib) => (lib.itens || []).forEach((it) => { if ((it.fornecedores || []).some((f) => (f.anexos || []).some((a) => !a.url))) faltam.push([lib, it.numero]); }));
+      if (faltam.length) log('Itens com documentos ainda sem link: ' + faltam.length + '.');
+      for (let k = 0; k < faltam.length; k++) {
+        const [lib, n] = faltam[k]; const cert = lista.find((c) => c.id === lib.id); if (!cert) continue;
+        fase('Copiando documentos: ' + cert.sigla + ' ' + cert.n + '/' + CFG.ano + ', item ' + n + ' (' + (k + 1) + ' de ' + faltam.length + ')', 92 + 3 * k / faltam.length);
+        try { const it = await lerItem(cert, n); lib.itens = lib.itens.filter((x) => x.numero !== n).concat(it).sort((a, b) => a.numero - b.numero); } catch (e) { log('  item ' + n + ': ' + e.message); }
+      }
     }
 
     // ---------- 5. publicar ----------
