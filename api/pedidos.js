@@ -7,6 +7,8 @@ const limpa = (v, n) => String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
+  // O atualizador roda na página do Compras.gov.br e lê a fila daqui.
+  res.setHeader('Access-Control-Allow-Origin', '*');
   try {
     if (req.method === 'GET') {
       const { blobs } = await list({ prefix: 'pedidos/', limit: MAX_LISTA });

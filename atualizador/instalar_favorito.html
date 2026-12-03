@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><title>Instalar o favorito – Atualizar Painel de Certames EEAR</title>
+<style>body{font:15px/1.5 "Segoe UI",Arial,sans-serif;max-width:760px;margin:30px auto;padding:0 20px;color:#14213d}h1{color:#0b2f63;border-bottom:3px solid #c9a13b;padding-bottom:6px}
+.bt{display:inline-block;padding:10px 18px;background:#0b2f63;color:#fff;border-radius:6px;text-decoration:none;font-weight:700;border:2px solid #c9a13b}
+textarea{width:100%;height:110px;font:12px monospace}li{margin:6px 0}</style></head><body>
+<h1>Instalar o botão "Atualizar certames"</h1>
+<p><b>Jeito 1 – arrastar:</b> com a barra de favoritos visível (Ctrl+Shift+B), arraste o botão abaixo até ela.</p>
+<p><a class="bt" href="javascript:(async function(){var K=&#x27;painelCertamesEEAR_token&#x27;;var t=localStorage.getItem(K);if(!t){t=(prompt(&#x27;Primeiro uso neste computador: cole o token do GitHub do Painel de Certames EEAR&#x27;)||&#x27;&#x27;).trim();if(!t){return;}localStorage.setItem(K,t);}try{var r=await fetch(&#x27;https://api.github.com/repos/fredericolff13-cell/paineldecertameseear/contents/atualizador/atualizador.js?ref=main&#x27;,{headers:{Authorization:&#x27;Bearer &#x27;+t,Accept:&#x27;application/vnd.github.raw+json&#x27;}});if(!r.ok){if(r.status==401||r.status==403||r.status==404){localStorage.removeItem(K);}throw new Error(&#x27;GitHub respondeu &#x27;+r.status+(r.status==401?&#x27; (token invalido ou vencido)&#x27;:&#x27;&#x27;));}(0,eval)(await r.text());}catch(e){alert(&#x27;Nao foi possivel iniciar o atualizador do painel de certames: &#x27;+e.message);}})();">Atualizar certames</a></p>
+<p><b>Jeito 2 – criar à mão:</b> clique com o botão direito na barra de favoritos → <i>Adicionar página…</i>.
+Em <i>Nome</i> escreva <b>Atualizar certames</b> e em <i>URL</i> cole todo o texto abaixo.</p>
+<textarea readonly onclick="this.select()">javascript:(async function(){var K=&#x27;painelCertamesEEAR_token&#x27;;var t=localStorage.getItem(K);if(!t){t=(prompt(&#x27;Primeiro uso neste computador: cole o token do GitHub do Painel de Certames EEAR&#x27;)||&#x27;&#x27;).trim();if(!t){return;}localStorage.setItem(K,t);}try{var r=await fetch(&#x27;https://api.github.com/repos/fredericolff13-cell/paineldecertameseear/contents/atualizador/atualizador.js?ref=main&#x27;,{headers:{Authorization:&#x27;Bearer &#x27;+t,Accept:&#x27;application/vnd.github.raw+json&#x27;}});if(!r.ok){if(r.status==401||r.status==403||r.status==404){localStorage.removeItem(K);}throw new Error(&#x27;GitHub respondeu &#x27;+r.status+(r.status==401?&#x27; (token invalido ou vencido)&#x27;:&#x27;&#x27;));}(0,eval)(await r.text());}catch(e){alert(&#x27;Nao foi possivel iniciar o atualizador do painel de certames: &#x27;+e.message);}})();</textarea>
+<h2>Como usar</h2><ol>
+<li>Entre no Compras.gov.br com o perfil <b>Governo</b> (gov.br) e fique na <b>Área de Trabalho</b> da UASG 120064.</li>
+<li>Clique no favorito <b>Atualizar certames</b>. Na primeira vez em cada computador, cole o token do GitHub quando ele pedir.</li>
+<li>Se o Chrome avisar que bloqueou um pop-up, escolha <i>Sempre permitir</i> para o Compras.gov.br e clique no favorito de novo.</li>
+<li>No quadro azul, clique em <b>Começar a atualização</b>. Aguarde sem fechar a aba nem a janela de apoio (de 5 a 20 minutos, conforme os pedidos na fila).</li>
+<li>No fim, o painel estará atualizado em <a href="https://paineldecertameseear.vercel.app">paineldecertameseear.vercel.app</a>, com os pedidos da fila atendidos.</li></ol>
+</body></html>
