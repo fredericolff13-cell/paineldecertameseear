@@ -79,7 +79,7 @@
     // ---------- painel atual ----------
     fase('Lendo o painel publicado…', 3);
     const meta = await (await GH('/contents/' + CFG.arquivo + '?ref=' + CFG.branch)).json();
-    const html = await (await GH('/contents/' + CFG.arquivo + '?ref=' + CFG.branch, {headers: {Accept: 'application/vnd.github.raw+json'}})).text();
+    const html = new TextDecoder('utf-8').decode(Uint8Array.from(atob(String(meta.content || '').replace(/\s/g, '')), (ch) => ch.charCodeAt(0)));
     const mJ = html.match(/<script type="application\/json" id="dados">([\s\S]*?)<\/script>/);
     if (!mJ) throw new Error('não encontrei os dados dentro do index.html do repositório.');
     const D = JSON.parse(mJ[1]);
